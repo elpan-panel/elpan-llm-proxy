@@ -1,0 +1,8 @@
+# The operator's own: settings and secrets, the models, extensions. A fork
+# that keeps its configuration in git can drop the lines it wants tracked
+# (never .env: it holds the provider keys and the master key).
+.env
+config.yaml
+generated/
+local/
+compose.override.yaml

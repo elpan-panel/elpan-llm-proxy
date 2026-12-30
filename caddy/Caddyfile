@@ -1,0 +1,50 @@
+# The public face of the proxy: one name, automatic TLS, and only the paths
+# an Elpan server's AI agent uses. Everything else LiteLLM serves (key
+# management, spend, the admin UI) answers to the master key alone, so it
+# stays off the internet: use ./llmctl on this box, or an ssh tunnel to
+# ADMIN_BIND:4000 for the UI.
+#
+# Extend without editing this file: local/caddy/global/*.caddy is imported
+# into the global options (an ACME CA of your own, for instance),
+# local/caddy/site/*.caddy into this site ahead of the allowlist (another
+# path, or the UI for one address: README.md, "Extending"), and
+# local/caddy/sites/*.caddy at the top level (another site).
+{
+	# the ACME account's email (ACME_EMAIL in .env), when set; written by
+	# ./llmctl up
+	import /etc/caddy/generated/global.caddy
+	admin localhost:2019
+	# the certificates Caddy obtains have P-384 keys, never P-256
+	# (elpan-issues plans/p256-removal.md, step 8)
+	key_type p384
+	import /etc/caddy/local/global/*.caddy
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	import /etc/caddy/local/site/*.caddy
+
+	# What the agent calls: chat completions (the agent loop, titles, the
+	# topic gate, the condenser; streamed or not), the model catalogue (the
+	# real model behind each alias, its prices and context window), and
+	# the liveness check for a monitor.
+	@agent path /chat/completions /v1/chat/completions /responses /v1/responses /model/info /v1/model/info /models /v1/models /health/liveliness
+	handle @agent {
+		reverse_proxy litellm:4000 {
+			# streamed replies reach the agent as they are written
+			flush_interval -1
+		}
+	}
+
+	handle {
+		respond "not here" 404
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
+
+import /etc/caddy/local/sites/*.caddy

@@ -1,0 +1,142 @@
+#!/bin/sh
+
+# This file is part of Elpan software.
+#
+# (c) PT Elpan Solusi Digital <https://elpan.io>
+#
+# For the full copyright and license information, please view the LICENSE file
+# that was distributed with this source code.
+
+# llmctl: run and administer the proxy. Run from anywhere; it works in the
+# directory it lives in.
+#
+#   ./llmctl init             first run: .env (random secrets), config.yaml, local/
+#   ./llmctl up               start the stack, or update it after a change
+#   ./llmctl down             stop it (keys and spend are kept)
+#   ./llmctl restart          reread config.yaml and .env
+#   ./llmctl key create <server> [--budget USD] [--duration 30d]
+#                             a virtual key for one Elpan server
+#   ./llmctl key list         the keys, their spend, and whether they are current
+#   ./llmctl key sync         give every server key the current aliases and routes
+#   ./llmctl key revoke <server>
+#   ./llmctl customer <user>  one customer's spend, across servers
+#   ./llmctl check [--live]   aliases and prices; --live sends one tiny request
+#                             per alias and reads its cost (spends a little)
+#   ./llmctl ps | logs [svc]  docker compose ps / logs -f
+#   ./llmctl compose ...      any other docker compose command
+#
+# Docker Compose v2 ("docker compose"), or Podman with a compose provider
+# ("podman compose"), whichever is found first; LLMCTL_COMPOSE overrides.
+set -eu
+
+cd "$(dirname "$0")"
+
+compose() {
+    if [ -n "${LLMCTL_COMPOSE:-}" ]; then
+        # shellcheck disable=SC2086
+        $LLMCTL_COMPOSE "$@"
+    elif docker compose version >/dev/null 2>&1; then
+        docker compose "$@"
+    elif podman compose version >/dev/null 2>&1; then
+        podman compose "$@"
+    else
+        echo "llmctl: neither 'docker compose' nor 'podman compose' works here" >&2
+        exit 1
+    fi
+}
+
+env_value() {
+    sed -n "s/^$1=//p" .env 2>/dev/null | tail -n1
+}
+
+# A root-run llmctl leaves no root-owned files in the checkout
+mkdirs() {
+    mkdir -p generated/caddy local/caddy/global local/caddy/site local/caddy/sites
+    if [ "$(id -u)" = 0 ]; then
+        chown -R "$(stat -c %u:%g .)" generated local
+    fi
+}
+
+# What .env says that a file has to carry: Caddy's ACME email
+render() {
+    mkdirs
+    email=$(env_value ACME_EMAIL)
+    {
+        echo "# written by ./llmctl from .env; do not edit"
+        if [ -n "$email" ]; then echo "email $email"; fi
+    } > generated/caddy/global.caddy
+    if [ "$(id -u)" = 0 ]; then
+        chown "$(stat -c %u:%g .)" generated/caddy/global.caddy
+    fi
+}
+
+# The admin API, from inside the proxy's container: the master key never
+# leaves it, and this host needs nothing but compose
+tool() {
+    if [ -z "$(compose ps -q litellm 2>/dev/null)" ]; then
+        echo "llmctl: the proxy is not running (./llmctl up)" >&2
+        exit 1
+    fi
+    compose exec -T -e DOMAIN="$(env_value DOMAIN)" litellm python - "$@" < tools/llmtool.py
+}
+
+hex() {
+    od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'
+}
+
+cmd=${1:-help}
+[ $# -gt 0 ] && shift
+
+case $cmd in
+    init)
+        mkdirs
+        if [ ! -f .env ]; then
+            umask 077
+            sed -e "s/^LITELLM_MASTER_KEY=.*/LITELLM_MASTER_KEY=sk-$(hex 32)/" \
+                -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(hex 24)/" \
+                -e "s/^UI_PASSWORD=.*/UI_PASSWORD=$(hex 12)/" \
+                .env.example > .env
+            umask 022
+            if [ "$(id -u)" = 0 ]; then chown "$(stat -c %u:%g .)" .env; fi
+            echo "wrote .env: set DOMAIN, ACME_EMAIL and your provider keys"
+        fi
+        if [ ! -f config.yaml ]; then
+            cp config.example.yaml config.yaml
+            if [ "$(id -u)" = 0 ]; then chown "$(stat -c %u:%g .)" config.yaml; fi
+            echo "wrote config.yaml from config.example.yaml: the models behind each purpose"
+        fi
+        ;;
+    up)
+        [ -f .env ] || { echo "llmctl: no .env; run ./llmctl init first" >&2; exit 1; }
+        [ -f config.yaml ] || { echo "llmctl: no config.yaml; run ./llmctl init first" >&2; exit 1; }
+        render
+        compose up -d --remove-orphans "$@"
+        ;;
+    down)
+        compose down "$@"
+        ;;
+    restart)
+        render
+        # recreated, not restarted: a container keeps the .env it was created with
+        compose up -d --force-recreate --no-deps litellm caddy
+        ;;
+    key|customer|check)
+        tool "$cmd" "$@"
+        ;;
+    ps)
+        compose ps "$@"
+        ;;
+    logs)
+        compose logs -f --tail=100 "$@"
+        ;;
+    compose)
+        compose "$@"
+        ;;
+    help|-h|--help)
+        sed -n '2,/^set -eu/p' "$0" | sed '$d; s/^# \{0,1\}//'
+        ;;
+    *)
+        echo "llmctl: unknown command $cmd (./llmctl help)" >&2
+        exit 1
+        ;;
+esac
