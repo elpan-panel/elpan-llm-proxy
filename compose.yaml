@@ -23,7 +23,7 @@ services:
     # from this box (./llmctl, ADMIN_BIND), never from the internet.
     caddy:
         <<: *service
-        image: docker.io/library/caddy:2.11.7-alpine
+        image: docker.io/library/caddy:2.11.9-alpine
         ports:
             - "80:80"
             - "443:443"
@@ -44,9 +44,9 @@ services:
         # Pinned, and moved deliberately: LiteLLM changes behaviour between
         # releases, and this one process stands between every Elpan server
         # and its assistant. README.md, "Upgrading".
-        # v1.113.5 includes #57958 (v1.113.3+), replacing vulnerable orjson
-        # with meteorjson.
-        image: ghcr.io/berriai/litellm:v1.113.5
+        # Not below v1.113.3: #57958 replaced a vulnerable orjson with
+        # meteorjson.
+        image: ghcr.io/berriai/litellm:v1.113.7@sha256:ff3f28debaf58575d18ea8fa4a096a32e583ad821bd0063788f4de7ad61946df
         command: ["--config", "/etc/litellm/config.yaml", "--port", "4000"]
         # Provider keys under whatever names config.yaml's os.environ/...
         # references use, and the UI login
@@ -79,7 +79,7 @@ services:
     # accounts. This is for revocation and reconciliation.
     postgres:
         <<: *service
-        image: docker.io/library/postgres:17.11-alpine
+        image: docker.io/library/postgres:17.12-alpine
         environment:
             POSTGRES_DB: litellm
             POSTGRES_USER: litellm

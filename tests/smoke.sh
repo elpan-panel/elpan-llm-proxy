@@ -53,7 +53,7 @@ trap cleanup EXIT
 # 1. the catalogue
 code=$(call "$tmp/info" GET /v1/model/info "$key")
 if [ "$code" = 200 ]; then
-    for p in main summarizer classifier condenser; do
+    for p in assistant summarizer classifier condenser; do
         if grep -q "\"elpan/$p\"" "$tmp/info"; then ok "catalogue lists elpan/$p"; else no "catalogue lacks elpan/$p"; fi
     done
 else
@@ -61,7 +61,7 @@ else
 fi
 
 # 2. every alias answers, priced
-for p in main summarizer classifier condenser; do
+for p in assistant summarizer classifier condenser; do
     code=$(call "$tmp/chat" POST /chat/completions "$key" \
         "{\"model\":\"elpan/$p\",\"messages\":[{\"role\":\"user\",\"content\":\"Say OK.\"}],\"max_tokens\":8}")
     cost=$(tr -d '\r' < "$tmp/chat.h" | sed -n 's/^x-litellm-response-cost: *//Ip' | head -n1)
